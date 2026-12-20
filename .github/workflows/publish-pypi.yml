@@ -3,14 +3,17 @@ on:
   release:
     types: [ published ]
 
+permissions:
+  contents: read
+
 jobs:
-  pytest:
-    name: Publish to PyPi
+  build:
+    name: Build distribution
     runs-on: ubuntu-latest
-    env:
-      ACTIONS_ALLOW_UNSECURE_COMMANDS: true
     steps:
-      - uses: actions/checkout@master
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: get version from tag
         id: get_version
@@ -21,29 +24,40 @@ jobs:
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
         with:
-          python-version: 3.13
+          python-version: '3.13'
 
-      - name: Cache Poetry virtualenv
-        uses: actions/cache@v3
-        id: cache
-        with:
-          path: ~/.virtualenvs
-          key: poetry-${{ hashFiles('**/poetry.lock') }}
-          restore-keys: |
-            poetry-${{ hashFiles('**/poetry.lock') }}
+      - name: Install Poetry
+        run: pipx install poetry
 
-      - name: Set Poetry config
+      - name: Build sdist and wheel
+        env:
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
         run: |
-          pip install poetry
-          poetry config virtualenvs.in-project false
-          poetry config virtualenvs.path ~/.virtualenvs
-          poetry version ${{ steps.get_version.outputs.VERSION }}
+          poetry version "$VERSION"
+          poetry build
 
-      - name: Install Dependencies
-        run: poetry install
-        if: steps.cache.outputs.cache-hit != 'true'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    # Must match the trusted publisher configured for this project on PyPI:
+    # repository RedisLabsModules/RAMP, workflow publish-pypi.yml, environment pypi.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ramp-packer/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
 
       - name: Publish to PyPI
-        if: github.event_name == 'release'
-        run: |
-          poetry publish -u __token__ -p ${{ secrets.PYPI_TOKEN }} --build
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
